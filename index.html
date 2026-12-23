@@ -1,0 +1,1594 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIGBANG 手燈音樂軌道編輯器</title>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  body { font-family: -apple-system, "Noto Sans TC", sans-serif;
+         margin: 0 auto; padding: 18px 16px 40px; max-width: 760px;
+         line-height: 1.55; color: #f5f5f5;
+         background: radial-gradient(900px 500px at 50% -80px,
+           #3a2f00 0%, #141414 55%, #0a0a0a 100%); }
+  h2 { margin-bottom: 4px; font-size: 26px;
+       background: linear-gradient(90deg,#ffd700,#fff3b0,#ffb300);
+       -webkit-background-clip: text; background-clip: text; color: transparent; }
+  h3 { color: #ffd700; }
+  button { font-size: 16px; font-weight: 600; padding: 11px 16px;
+           margin: 5px 3px; border-radius: 999px; border: 0; cursor: pointer;
+           background: linear-gradient(180deg,#ffe14d,#ffb300); color: #111;
+           box-shadow: 0 3px 12px rgba(255,183,0,.35); }
+  button:active { transform: scale(.97); }
+  button.secondary { background: #262626; color: #f5f5f5;
+                     border: 1px solid #444; box-shadow: none; }
+  button.danger { background: #552222; color: #ffd7d7; box-shadow: none; }
+  #wavewrap { position: relative; margin: 12px 0; overflow-x: auto;
+              overflow-y: hidden; }
+  #waveinner { position: relative; width: 100%; }
+  #wave { width: 100%; height: 220px; background: #161616;
+          border-radius: 10px; display: block; touch-action: none; }
+  #playhead { position: absolute; top: 0; bottom: 0; width: 3px;
+              background: #ff2d95; left: 0; pointer-events: none;
+              box-shadow: 0 0 8px #ff2d95; z-index: 5; }
+  #playhead::before { content: ''; position: absolute; top: 0; left: -7px;
+              border: 8px solid transparent; border-top: 12px solid #ff2d95; }
+  .cue-dot { position: absolute; top: 4px; width: 22px; height: 22px;
+             border-radius: 50%; border: 3px solid #fff; z-index: 4;
+             transform: translateX(-50%); cursor: grab; touch-action: none; }
+  .seg-block { position: absolute; bottom: 4px; height: 26px; z-index: 3;
+             background: rgba(255,45,149,0.35); border: 2px solid #ff2d95;
+             border-radius: 6px; color: #fff; font-size: 13px;
+             text-align: center; overflow: hidden; cursor: pointer; }
+  #log { background: #161616; color: #7f7; padding: 10px; border-radius: 8px;
+         white-space: pre-wrap; font-size: 13px; min-height: 70px; }
+  label { display: block; margin: 8px 0; }
+  input[type=color] { width: 56px; height: 42px; border: 0; background: none;
+                      vertical-align: middle; }
+  input[type=text] { font-size: 16px; padding: 9px; border-radius: 8px;
+                     width: 150px; }
+  select { font-size: 16px; padding: 8px; border-radius: 8px; }
+  .cue-row { background: #1c1c1c; border-radius: 9px; padding: 8px 10px;
+             margin: 6px 0; display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 26px; height: 26px; border-radius: 50%;
+            border: 2px solid #fff; flex: none; }
+  .cue-row button { padding: 6px 10px; font-size: 14px; margin: 0; }
+  audio { width: 100%; margin: 8px 0; }
+  .section { background: rgba(255,255,255,.045);
+             border: 1px solid rgba(255,215,0,.18); border-radius: 16px;
+             margin-top: 16px; padding: 6px 16px 14px;
+             box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+  select, input[type=text], input[type=number] { background:#1c1c1c;
+    color:#f5f5f5; border:1px solid #444; }
+  input[type=range] { accent-color: #ffd700; width: 180px; }
+</style>
+</head>
+<body>
+<h2>👑 手燈音樂軌道編輯器</h2>
+<p>選音樂檔，在波形軌道上放顏色標記，播放時手燈照你的時間軸變色。</p>
+
+<button id="connect">連線手燈（手機用）</button>
+<button id="disconnect" class="secondary">斷線</button>
+<span id="connstate">未連線</span> <span id="battery"></span>
+
+<div id="virtual" style="text-align:center;margin:14px 0">
+  <svg width="150" height="230" viewBox="0 0 150 230">
+    <defs>
+      <radialGradient id="glowgrad" cx="50%" cy="38%" r="55%">
+        <stop id="glowstop" offset="0%" stop-color="#ffd700" stop-opacity="0.85"/>
+        <stop offset="100%" stop-color="#ffd700" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <circle id="vglow" cx="75" cy="72" r="72" fill="url(#glowgrad)"/>
+    <path id="vcrown" d="M25 105 L18 38 L52 72 L75 25 L98 72 L132 38 L125 105 Q75 122 25 105 Z"
+          fill="#ffd700" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+    <circle cx="18" cy="34" r="7" fill="#fff"/>
+    <circle cx="75" cy="21" r="8" fill="#fff"/>
+    <circle cx="132" cy="34" r="7" fill="#fff"/>
+    <rect x="62" y="112" width="26" height="16" rx="4" fill="#444"/>
+    <rect x="64" y="128" width="22" height="88" rx="10" fill="#222"
+          stroke="#555" stroke-width="2"/>
+    <circle cx="75" cy="150" r="6" fill="#ffd700"/>
+  </svg>
+  <div id="vlabel">虛擬手燈：皇冠黃（沒帶手燈也能先看效果）</div>
+</div>
+
+<div class="section">
+  <h3>一鍵燈光秀（不用音樂檔）</h3>
+  <p>沒帶手燈也能玩：按下去虛擬手燈先表演，回家連上真手燈會同步一樣。每一種都會循環，按停止就停。</p>
+  <button data-show="bang">💥 BANG BANG BANG</button>
+  <button data-show="fantastic" class="secondary">🎉 FANTASTIC BABY</button>
+  <button data-show="seasons" class="secondary">🌸 春夏秋冬</button>
+  <button data-show="crown" class="secondary">👑 皇冠彩虹</button>
+  <button id="show-stop" class="danger">停止燈光秀</button>
+  <div id="showstate">燈光秀未開始</div>
+</div>
+
+<label>選音樂檔：<input type="file" id="musicfile" accept="audio/*"></label>
+<label>波形放大：<input type="range" id="wavezoom" min="1" max="12" step="0.5" value="1">
+  <span id="zoomval">1x</span>（也可以在波形上用滾輪放大縮小，放大後左右滑動）</label>
+<div>
+  <button id="tool-seek" class="secondary">👆 移動播放線</button>
+  <button id="tool-cue" class="secondary">🎨 點波形放標記</button>
+  <button id="tool-scissors" class="secondary">✂️ 剪刀分段</button>
+  <span id="toolstate">現在：移動播放線（標記圓點可以直接拖）</span>
+</div>
+<div id="wavewrap">
+  <div id="waveinner">
+    <canvas id="wave" width="1000" height="220"></canvas>
+    <div id="playhead"></div>
+  </div>
+</div>
+<div><span id="time">0:00 / 0:00</span>（點波形可以跳到那個時間）</div>
+<audio id="player" controls></audio>
+<label>手燈提前亮（秒）：<input type="range" id="advance" min="0" max="1" step="0.1" value="0.3">
+  <span id="advanceval">0.3</span>（補藍牙延遲，覺得慢就調高）</label>
+
+<div class="section">
+  <h3>放顏色標記</h3>
+  <label>顏色：<input type="color" id="cuecolor" value="#ffd700">
+    效果：
+    <select id="cuemode">
+      <option value="1">常亮</option>
+      <option value="2">閃爍</option>
+      <option value="3">呼吸</option>
+      <option value="4">派對</option>
+      <option value="5">彩虹</option>
+      <option value="9">皇冠</option>
+      <option value="21">自訂呼吸（暗→亮 0.75 秒，亮→暗 0.75 秒）</option>
+    </select>
+  </label>
+  <label>換到這個標記時：
+    <select id="cuetrans">
+      <option value="direct" selected>直接變（預設）</option>
+      <option value="gradient">漸變過去</option>
+      <option value="fadeblack">一半開始漸變到黑</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="gradient" checked>
+    舊標記沒設定時，顏色之間漸變</label>
+  <button id="addcue">在目前時間放標記</button>
+  <button id="democues" class="secondary">放範例標記</button>
+  <label>鼓點靈敏度（標記太多調低，太少調高）：
+    <input type="range" id="drumsens" min="0.3" max="2.5" step="0.1" value="0.7">
+    <span id="drumval">0.7</span></label>
+  <button id="autocues" class="secondary">自動抓鼓點放標記</button>
+  <button id="clearcues" class="danger">清除全部標記</button>
+  <button id="exportcues" class="secondary">匯出標記</button>
+  <label>匯入標記：<input type="file" id="importcues" accept=".json,application/json"></label>
+  <div class="section">
+    <h3>分段重複（像剪輯軟體）</h3>
+    <p>先用剪刀在波形上切出段落，在段落開頭做一組標記，
+    點下面的段落選它，再按重複填滿。</p>
+    <label>段落名稱：<input type="text" id="segname" value="副歌"></label>
+    <label>一組標記長度（秒）：<input type="number" id="segpat" step="0.1" value="4"></label>
+    <button id="segfill">照間隔重複填滿這段</button>
+    <div id="seglist"></div>
+  </div>
+  <button id="undo" class="secondary">↩️ 復原上一步</button>
+  <button id="togglecues" class="secondary">收起標記列表</button>
+  <label>一次選多個標記一起改：
+    <label style="display:inline"><input type="checkbox" id="bulkcolor-on"> 改顏色</label>
+    <input type="color" id="bulkcolor" value="#ff2d95">
+    效果 <select id="bulkmode">
+      <option value="">不改效果</option>
+      <option value="1">常亮</option>
+      <option value="2">閃爍</option>
+      <option value="3">呼吸</option>
+      <option value="4">派對</option>
+      <option value="5">彩虹</option>
+      <option value="9">皇冠</option>
+      <option value="21">自訂呼吸</option>
+    </select>
+    換色方式 <select id="bulktrans">
+      <option value="">不改換色方式</option>
+      <option value="direct">直接變</option>
+      <option value="gradient">漸變過去</option>
+      <option value="fadeblack">一半開始漸變到黑</option>
+    </select></label>
+  <button id="selectall" class="secondary">全選標記</button>
+  <button id="selectnone" class="secondary">取消全選</button>
+  <button id="bulkapply" class="secondary">套用到選取的標記</button>
+  <button id="bulkdelete" class="danger">刪除選取的標記</button>
+  <div id="cuelist"></div>
+  <div id="cuedetail"></div>
+  <p>點下面的標記可以詳細調整時間、顏色、漸變或直接變。
+  新標記和舊標記重疊時，只留最後放的那個，舊的自動刪掉。</p>
+  <p>小技巧：播放音樂，聽到副歌開始的那一刻按「在目前時間放標記」，
+  就能把顏色放在正確的時間點。</p>
+</div>
+
+<div class="section">
+  <h3>飯拍提取手燈顏色（不用下載影片）</h3>
+  <p>只要手燈海的顏色，不用把完整飯拍下載下來。電腦直接分享
+  YouTube 分頁，程式只讀畫面裡最亮、最多的手燈顏色，
+  即時送到你的手燈，同時錄成標記。影片本身不會被存下來。</p>
+  <p><b>先試這支：</b>高陽場完整飯拍，
+  <a href="https://www.youtube.com/watch?v=7D2mHyHaAJQ&amp;t=3810s"
+     target="_blank" rel="noopener" style="color:#ffd700">
+     開啟 BANG BANG BANG（1:03:30）</a>，先暫停在那裡。</p>
+  <p>電腦這樣做：<br>
+  1. 手機先連好手燈，橋樑輸入房間代碼、按「我是手機」；
+     電腦開這個頁面，輸入同一個代碼、按「我是電腦」<br>
+  2. 電腦另外開上面的 YouTube，暫停在 1:03:30<br>
+  3. 回這個頁面按「分享 YouTube 分頁提取顏色」，
+     選 YouTube 分頁，記得勾「分享分頁音訊」<br>
+  4. 回 YouTube 按播放。聲音一出來就自動開始記錄，
+     你的手燈會即時跟著飯拍裡的手燈海變色<br>
+  5. 歌結束（約 1:06:28）回來按「停止並存成標記」</p>
+  <label>看畫面哪一區：
+    <select id="fanregion">
+      <option value="0.45" selected>下半部手燈海（預設）</option>
+      <option value="0.65">下三分之一（手燈海更集中時）</option>
+      <option value="0">全畫面（整場都是燈海時）</option>
+    </select>
+  </label>
+  <button id="tabextract">分享 YouTube 分頁提取顏色</button>
+  <button id="tabextract-stop" class="danger" disabled>停止並存成標記</button>
+  <button id="restorecues" class="secondary" style="display:none">
+    還原提取前的標記</button>
+  <div id="tabextractstate">還沒開始提取</div>
+  <p>已經有影片檔也可以用舊方法：</p>
+  <label>選飯拍影片：<input type="file" id="videofile" accept="video/*"></label>
+  <video id="fancam" controls style="width:100%;border-radius:12px"></video>
+  <button id="extractvideo" class="secondary">提取影片檔顏色成標記</button>
+  <div id="videostate"></div>
+</div>
+
+<div class="section">
+  <h3>沒有音樂檔？用電腦放 YouTube</h3>
+  <p>不用把 YouTube 嵌進這個頁面（那個會出現錯誤 153）。<br>
+  1. 電腦開 YouTube 放歌，喇叭開大一點，不用登入任何帳號<br>
+  2. 手機停在這個頁面，先連上手燈<br>
+  3. 按「用麥克風聽音樂」，把手機放電腦喇叭旁邊，不要切走頁面<br>
+  聲音變大就換下一個顏色，自選顏色會漸變過去。</p>
+  <label><b>音樂模式</b>：
+    <select id="micmode">
+      <option value="auto">自動模式：自己判斷段落切換</option>
+      <option value="custom" selected>自選顏色：聲音變大換下一個顏色</option>
+      <option value="bang">BANG BANG BANG：黃白爆閃</option>
+      <option value="crown">皇冠黃：鼓點閃黃色</option>
+      <option value="party">派對：顏色一直流動</option>
+      <option value="wave">氛圍：顏色慢慢流動</option>
+    </select>
+  </label>
+  <p><b>自選顏色</b>（勾選要用的，點色塊可以換成任何顏色）：
+  <label>顏色數量：
+    <select id="colorcount">
+      <option>1</option><option>2</option><option>3</option>
+      <option selected>4</option><option>5</option><option>6</option>
+      <option>7</option><option>8</option><option>9</option><option>10</option>
+    </select>
+  </label></p>
+  <div id="colorbox"></div>
+  <label>漸變速度：<input type="range" id="fadespeed" min="100" max="5000" step="100" value="400">
+    <span id="fadeval">0.4 秒</span></label>
+  <label>靈敏度（一直閃就調低，沒反應就調高）：<input type="range" id="micsens" min="0.3" max="2.5" step="0.1" value="0.8">
+    <span id="sensval">1.0</span></label>
+  <button id="mic-start">用麥克風聽音樂</button>
+  <button id="tab-start" class="secondary">電腦直接收音（不用麥克風）</button>
+  <button id="mic-stop" class="secondary">停止麥克風</button>
+  <p>電腦直接收音：在電腦 Chrome 按這個，選正在放 YouTube 的分頁，
+  記得勾「分享分頁音訊」。聲音直接進程式分析，不用經過麥克風，
+  再透過橋樑傳到手機送手燈。</p>
+  <div style="background:#161616;border-radius:8px;height:14px;margin:8px 0">
+    <div id="mic-level" style="background:#ffd700;height:14px;width:0;border-radius:8px"></div>
+  </div>
+  <div id="micstate">麥克風未開啟</div>
+</div>
+
+<div class="section">
+  <h3>電腦透過手機控制（橋樑）</h3>
+  <p>手機和電腦都開這個頁面，輸入同一個房間代碼：<br>
+  手機按「我是手機（連手燈）」，電腦按「我是電腦（下指令）」。
+  之後電腦這邊播放音樂和變色，指令會傳到手機再送給手燈。</p>
+  <label>房間代碼：<input type="text" id="room" placeholder="例如 crown123"></label>
+  <label>我的分區（多支手燈波浪用）：
+    <select id="zone">
+      <option value="0">A 區</option>
+      <option value="1">B 區</option>
+      <option value="2">C 區</option>
+      <option value="3">D 區</option>
+    </select>
+  </label>
+  <button id="bridge-phone" class="secondary">我是手機（連手燈）</button>
+  <button id="bridge-pc" class="secondary">我是電腦（下指令）</button>
+  <div id="bridgestate">橋樑未連線</div>
+</div>
+
+<div id="log"></div>
+
+<script>
+const SERVICE = '0000aa11-1212-efde-1523-785feabcd123';
+const CHAR = '0000aa12-1212-efde-1523-785feabcd123';
+let device = null, characteristic = null;
+let cues = []; // {t: 秒, color: '#ffd700', mode: 1}
+let segments = [];
+try { segments = JSON.parse(localStorage.getItem('lightstick-segments') || '[]'); }
+catch (e) { segments = []; }
+function saveSegments() {
+  snapshot();
+  try { localStorage.setItem('lightstick-segments', JSON.stringify(segments)); }
+  catch (e) {}
+  drawWave(); renderSegments();
+}
+function renderSegments() {
+  const box = document.getElementById('seglist');
+  if (!box) return;
+  box.innerHTML = segments.length ? '' : '<p>還沒有段落。</p>';
+  document.querySelectorAll('.seg-block').forEach(b => b.remove());
+  const wrap = document.getElementById('waveinner');
+  segments.forEach((seg, i) => {
+    if (duration && wrap) {
+      const block = document.createElement('div');
+      block.className = 'seg-block';
+      block.style.left = (seg.start / duration * 100) + '%';
+      block.style.width =
+        Math.max(2, (seg.end - seg.start) / duration * 100) + '%';
+      block.textContent = seg.name;
+      block.onclick = () => { player.currentTime = seg.start; selectedSeg = seg; log('選了段落：' + seg.name); };
+      wrap.appendChild(block);
+    }
+    const row = document.createElement('div');
+    row.className = 'cue-row';
+    row.innerHTML = '<span>' + seg.name + ' ' + fmt(seg.start) +
+      ' 到 ' + fmt(seg.end) + '</span>' +
+      '<button class="danger">刪除段落</button>';
+    row.children[1].onclick = () => {
+      segments.splice(i, 1); saveSegments();
+    };
+    box.appendChild(row);
+  });
+}
+let peaks = null, duration = 0, audioBuf = null;
+let lastSend = 0, lastFrame = '', writeBusy = false;
+let mqttClient = null, bridgeRole = null, bridgeTopic = null;
+let micActive = false, micStream = null, micCtx = null, micAnalyser = null;
+let micColorIdx = 0, micLastAdvance = 0, micPrevPulse = 0, micBassAvg = 0;
+let micHue = 45, micBangOffAt = 0;
+let micFadeFrom = [255, 215, 0], micFadeTo = [255, 215, 0], micFadeStart = 0;
+let autoStyle = 'custom', autoSwitchAt = 0;
+let beatIntervals = [], lastBeatAt = 0, quietSince = 0;
+function hsvToRgb(h, s, v) {
+  const c = v * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255),
+          Math.round((b + m) * 255)];
+}
+const player = document.getElementById('player');
+const logEl = document.getElementById('log');
+function log(msg) {
+  logEl.textContent += new Date().toLocaleTimeString() + ' ' + msg + '\n';
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function fmt(s) {
+  if (!isFinite(s)) return '0:00';
+  return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+}
+function hexToRgb(hex) {
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16),
+          parseInt(hex.slice(5, 7), 16)];
+}
+
+// ---------- 手燈連線與送指令 ----------
+function updateVirtual(mode, r, g, b) {
+  const crown = document.getElementById('vcrown');
+  const stop = document.getElementById('glowstop');
+  const label = document.getElementById('vlabel');
+  if (!crown) return;
+  if (mode === 5 || mode === 10 || mode === 11) {
+    label.textContent = '虛擬手燈：彩虹模式 🌈';
+    if (!window._rainbowTimer) {
+      let hue = 0;
+      window._rainbowTimer = setInterval(() => {
+        hue = (hue + 6) % 360;
+        const css = 'hsl(' + hue + ',100%,60%)';
+        crown.setAttribute('fill', css);
+        stop.setAttribute('stop-color', css);
+      }, 80);
+    }
+    return;
+  }
+  if (window._rainbowTimer) {
+    clearInterval(window._rainbowTimer);
+    window._rainbowTimer = null;
+  }
+  const css = 'rgb(' + r + ',' + g + ',' + b + ')';
+  crown.setAttribute('fill', css);
+  stop.setAttribute('stop-color', css);
+  const names = {1:'常亮',2:'閃爍',3:'呼吸',4:'派對',9:'皇冠'};
+  label.textContent = '虛擬手燈：' + css + '（' + (names[mode] || '模式' + mode) + '）';
+}
+let lastRGB = [0, 0, 0];
+async function sendFrame(mode, r, g, b, force) {
+  // 優化：顏色變化太小就不送，避免塞車讓換色卡住
+  if (!force && Math.abs(r - lastRGB[0]) < 4 &&
+      Math.abs(g - lastRGB[1]) < 4 && Math.abs(b - lastRGB[2]) < 4) return;
+  lastRGB = [r, g, b];
+  updateVirtual(mode, r, g, b);
+  // 電腦角色：指令傳給手機
+  if (bridgeRole === 'pc' && mqttClient && mqttClient.connected) {
+    const now = performance.now();
+    const key = [mode, r, g, b].join(',');
+    if (!force && (now - lastSend < 40 || key === lastFrame)) return;
+    lastSend = now; lastFrame = key;
+    mqttClient.publish(bridgeTopic, JSON.stringify([mode, r, g, b]));
+    return;
+  }
+  if (!characteristic || writeBusy) return;
+  const now = performance.now();
+  const key = [mode, r, g, b].join(',');
+  if (!force && (now - lastSend < 40 || key === lastFrame)) return;
+  lastSend = now; lastFrame = key;
+  writeBusy = true;
+  try {
+    await characteristic.writeValueWithoutResponse(
+      new Uint8Array([1, mode, r, g, b, 100]));
+  } catch (e) { /* 略過 */ }
+  writeBusy = false;
+}
+async function readBattery(server) {
+  try {
+    const svc = await server.getPrimaryService(
+      '0000180f-0000-1000-8000-00805f9b34fb');
+    const ch = await svc.getCharacteristic(
+      '00002a19-0000-1000-8000-00805f9b34fb');
+    const v = await ch.readValue();
+    document.getElementById('battery').textContent =
+      '🔋 電量 ' + v.getUint8(0) + '%';
+  } catch (e) { /* 讀不到電量不影響控制 */ }
+}
+document.getElementById('connect').onclick = async () => {
+  try {
+    log('搜尋手燈中……');
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ name: 'BIGBANG_LIGHTSTICK' }],
+      optionalServices: [SERVICE, '0000180f-0000-1000-8000-00805f9b34fb']
+    });
+    device.addEventListener('gattserverdisconnected', async () => {
+      characteristic = null;
+      document.getElementById('connstate').textContent = '斷線，自動重連中…';
+      log('⚠️ 手燈斷線，自動重連（手燈按兩下進配對模式）');
+      for (let i = 0; i < 30; i++) {
+        try {
+          await new Promise(r => setTimeout(r, 2000));
+          const srv = await device.gatt.connect();
+          const svc = await srv.getPrimaryService(SERVICE);
+          characteristic = await svc.getCharacteristic(CHAR);
+          document.getElementById('connstate').textContent = '已連線 👑';
+          log('自動重連成功');
+          readBattery(srv);
+          return;
+        } catch (e) { /* 繼續等 */ }
+      }
+      document.getElementById('connstate').textContent = '未連線';
+    });
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    characteristic = await service.getCharacteristic(CHAR);
+    document.getElementById('connstate').textContent = '已連線 👑';
+    log('手燈連線成功');
+    readBattery(server);
+    sendFrame(1, 255, 215, 0, true);
+  } catch (e) { log('連線失敗: ' + e); }
+};
+document.getElementById('disconnect').onclick = () => {
+  if (device && device.gatt.connected) device.gatt.disconnect();
+};
+
+// ---------- 音樂與波形 ----------
+document.getElementById('musicfile').onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  player.src = URL.createObjectURL(file);
+  log('載入音樂：' + file.name + '，畫波形中……');
+  try {
+    const buf = await file.arrayBuffer();
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const audio = await ctx.decodeAudioData(buf);
+    duration = audio.duration; audioBuf = audio;
+    const data = audio.getChannelData(0);
+    const N = 500, block = Math.floor(data.length / N);
+    peaks = [];
+    for (let i = 0; i < N; i++) {
+      let max = 0, sum = 0, cnt = 0;
+      for (let j = 0; j < block; j += 50) {
+        const v = Math.abs(data[i * block + j]);
+        if (v > max) max = v;
+        sum += v * v; cnt++;
+      }
+      peaks.push({ peak: max, rms: Math.sqrt(sum / Math.max(1, cnt)) });
+    }
+    drawWave();
+    log('波形完成，長度 ' + fmt(duration));
+  } catch (err) { log('波形畫不出來（不影響播放）: ' + err); }
+};
+function drawWave() {
+  const canvas = document.getElementById('wave');
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#161616'; c.fillRect(0, 0, canvas.width, canvas.height);
+  if (!peaks) return;
+  const w = canvas.width / peaks.length;
+  // 音量格線：越大聲越上面
+  c.strokeStyle = 'rgba(255,255,255,0.15)';
+  [0.25, 0.5, 0.75].forEach(f => {
+    const y = canvas.height * f;
+    c.beginPath(); c.moveTo(0, y); c.lineTo(canvas.width, y); c.stroke();
+  });
+  peaks.forEach((p, i) => {
+    const peak = (typeof p === 'object') ? p.peak : p;
+    const rms = (typeof p === 'object') ? p.rms : p * 0.6;
+    const hp = Math.max(2, peak * canvas.height);
+    c.fillStyle = 'rgba(255,215,0,0.35)'; // 峰值（最大聲）
+    c.fillRect(i * w, (canvas.height - hp) / 2, Math.max(1, w - 1), hp);
+    const hr = Math.max(2, rms * canvas.height * 1.6);
+    c.fillStyle = '#ffd700'; // 平均音量
+    c.fillRect(i * w, (canvas.height - hr) / 2, Math.max(1, w - 1), hr);
+  });
+  // 段落隔線和名稱
+  if (duration && typeof segments !== 'undefined') {
+    segments.forEach(seg => {
+      const x1 = seg.start / duration * canvas.width;
+      const x2 = seg.end / duration * canvas.width;
+      c.fillStyle = 'rgba(255,45,149,0.10)';
+      c.fillRect(x1, 0, Math.max(2, x2 - x1), canvas.height);
+      c.strokeStyle = '#ff2d95'; c.lineWidth = 2;
+      [x1, x2].forEach(x => {
+        c.beginPath(); c.moveTo(x, 0); c.lineTo(x, canvas.height); c.stroke();
+      });
+      c.fillStyle = '#ff8fc7'; c.font = 'bold 20px sans-serif';
+      c.fillText(seg.name, x1 + 6, 24);
+    });
+  }
+}
+let waveTool = 'seek'; // seek / cue / scissors
+function setWaveTool(tool, label) {
+  waveTool = tool;
+  document.getElementById('toolstate').textContent = '現在：' + label;
+}
+document.getElementById('tool-seek').onclick = () =>
+  setWaveTool('seek', '移動播放線（標記圓點可以直接拖）');
+document.getElementById('tool-cue').onclick = () =>
+  setWaveTool('cue', '點波形放標記（用下面選的顏色）');
+document.getElementById('tool-scissors').onclick = () =>
+  setWaveTool('scissors', '剪刀：點波形哪裡，就在哪裡切一段');
+document.getElementById('wave').addEventListener('pointerdown', (e) => {
+  const rect = e.target.getBoundingClientRect();
+  const ratio = Math.min(1, Math.max(0,
+    (e.clientX - rect.left) / rect.width));
+  if (!duration) return;
+  const t = Math.round(ratio * duration * 10) / 10;
+  player.currentTime = t;
+  if (waveTool === 'cue') {
+    cues = cues.filter(c => Math.abs(c.t - t) > 0.3);
+    cues.push({
+      t: t,
+      color: document.getElementById('cuecolor').value,
+      mode: parseInt(document.getElementById('cuemode').value, 10),
+      trans: document.getElementById('cuetrans').value
+    });
+    saveCues(); renderCues();
+    log('在 ' + fmt(t) + ' 放了標記（圓點可以拖）');
+  } else if (waveTool === 'scissors') {
+    // 在 t 切一刀：結束上一段、開始新一段
+    const name = document.getElementById('segname').value || '段落';
+    const open = segments.find(x => x.start < t && x.end > t);
+    if (open) {
+      const tail = { name: name, start: t, end: open.end, pat: open.pat };
+      open.end = t;
+      segments.push(tail);
+    } else {
+      const prevEnd = segments.reduce(
+        (m, x) => (x.end <= t && x.end > m) ? x.end : m, 0);
+      segments.push({ name: name, start: prevEnd, end: t, pat: 4 });
+    }
+    segments.sort((a, b) => a.start - b.start);
+    saveSegments();
+    log('✂️ 在 ' + fmt(t) + ' 切了一刀，段落已隔開');
+  }
+});
+
+// ---------- 顏色標記 ----------
+let undoStack = [];
+let lastState = null;
+function snapshot() {
+  const cur = JSON.stringify({ cues: cues, segments: segments });
+  if (lastState && lastState !== cur) {
+    undoStack.push(lastState);
+    if (undoStack.length > 30) undoStack.shift();
+  }
+  lastState = cur;
+}
+function saveCues() {
+  snapshot();
+  try { localStorage.setItem('lightstick-cues', JSON.stringify(cues)); }
+  catch (e) {}
+}
+function loadCues() {
+  try {
+    const raw = localStorage.getItem('lightstick-cues');
+    if (raw) cues = JSON.parse(raw);
+  } catch (e) {}
+}
+function renderCues() {
+  cues.sort((a, b) => a.t - b.t);
+  const list = document.getElementById('cuelist');
+  list.innerHTML = '';
+  document.querySelectorAll('.cue-dot').forEach(d => d.remove());
+  const wrap = document.getElementById('waveinner');
+  let lastSeg = null;
+  cues.forEach((cue, idx) => {
+    const seg = segments.find(x => cue.t >= x.start && cue.t < x.end);
+    const segName = seg ? seg.name : '未分段';
+    if (segName !== lastSeg) {
+      lastSeg = segName;
+      const head = document.createElement('div');
+      head.className = 'cue-row';
+      head.style.background = '#2a1a22';
+      head.innerHTML = '<b>✂️ ' + segName + '</b>' +
+        '<button class="secondary">選這段全部標記</button>';
+      head.children[1].onclick = () => {
+        document.querySelectorAll('.cue-check').forEach(ch => {
+          const c = cues[parseInt(ch.dataset.idx, 10)];
+          const inSeg = seg
+            ? (c.t >= seg.start && c.t < seg.end)
+            : !segments.some(x => c.t >= x.start && c.t < x.end);
+          ch.checked = inSeg;
+        });
+        log('已選取「' + segName + '」的全部標記');
+      };
+      list.appendChild(head);
+    }
+    const row = document.createElement('div');
+    row.className = 'cue-row';
+    row.innerHTML =
+      '<input type="checkbox" class="cue-check" data-idx="' + idx + '">' +
+      '<div class="swatch" style="background:' + cue.color + '"></div>' +
+      '<span>' + fmt(cue.t) + ' ' +
+      (cue.trans === 'gradient' ? '漸變' : cue.trans === 'fadeblack' ? '漸黑' : '直接變') + '</span>' +
+      '<button class="secondary">跳到這裡</button>' +
+      '<button class="danger">刪除</button>';
+    row.style.cursor = 'pointer';
+    row.onclick = () => showCueDetail(idx);
+    row.children[0].onclick = (e) => e.stopPropagation();
+    row.children[3].onclick = (e) => {
+      e.stopPropagation(); player.currentTime = cue.t;
+    };
+    row.children[4].onclick = (e) => {
+      e.stopPropagation();
+      cues.splice(idx, 1); saveCues(); renderCues();
+      document.getElementById('cuedetail').innerHTML = '';
+    };
+    list.appendChild(row);
+    if (duration) {
+      const dot = document.createElement('div');
+      dot.className = 'cue-dot';
+      dot.style.left = (cue.t / duration * 100) + '%';
+      dot.style.background = cue.color;
+      dot.title = fmt(cue.t);
+      dot.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        dot.setPointerCapture(e.pointerId);
+        const move = (ev) => {
+          const rect = wrap.getBoundingClientRect();
+          const ratio = Math.min(1, Math.max(0,
+            (ev.clientX - rect.left) / rect.width));
+          cue.t = Math.round(ratio * duration * 10) / 10;
+          dot.style.left = (cue.t / duration * 100) + '%';
+          player.currentTime = cue.t;
+        };
+        const up = () => {
+          dot.removeEventListener('pointermove', move);
+          dot.removeEventListener('pointerup', up);
+          saveCues(); renderCues();
+          log('標記移到 ' + fmt(cue.t));
+        };
+        dot.addEventListener('pointermove', move);
+        dot.addEventListener('pointerup', up);
+      });
+      wrap.appendChild(dot);
+    }
+  });
+  if (!cues.length) {
+    list.innerHTML = '<p>還沒有標記。播放音樂，在想要變色的時間點按上面的按鈕。</p>';
+  }
+}
+function showCueDetail(idx) {
+  const cue = cues[idx];
+  if (!cue) return;
+  const box = document.getElementById('cuedetail');
+  box.innerHTML =
+    '<h4>標記詳細調整</h4>' +
+    '<label>時間（秒）：<input type="number" id="d-time" step="0.1" min="0" value="' + cue.t + '"></label>' +
+    '<label>顏色：<input type="color" id="d-color" value="' + cue.color + '"></label>' +
+    '<label>換到這個標記時：<select id="d-trans">' +
+    '<option value="direct"' + (cue.trans !== 'gradient' ? ' selected' : '') + '>直接變</option>' +
+    '<option value="gradient"' + (cue.trans === 'gradient' ? ' selected' : '') + '>漸變過去</option>' +
+    '<option value="fadeblack"' + (cue.trans === 'fadeblack' ? ' selected' : '') + '>一半開始漸變到黑</option>' +
+    '</select></label>' +
+    '<button id="d-save">儲存調整</button>';
+  document.getElementById('d-save').onclick = () => {
+    const nt = Math.round(parseFloat(
+      document.getElementById('d-time').value) * 10) / 10;
+    // 和其他標記重疊：刪掉舊的，只留這一個
+    cues = cues.filter((c, i) => i === idx || Math.abs(c.t - nt) > 0.3);
+    const self = cues.find(c => c === cue) || cue;
+    self.t = nt;
+    self.color = document.getElementById('d-color').value;
+    self.trans = document.getElementById('d-trans').value;
+    saveCues(); renderCues();
+    log('標記已調整：' + fmt(nt) + ' ' +
+        (self.trans === 'gradient' ? '漸變' : '直接變'));
+  };
+}
+document.getElementById('addcue').onclick = () => {
+  const t = Math.round((player.currentTime || 0) * 10) / 10;
+  // 重疊的舊標記直接刪掉，只留最後放的這個
+  cues = cues.filter(c => Math.abs(c.t - t) > 0.3);
+  cues.push({
+    t: t,
+    color: document.getElementById('cuecolor').value,
+    mode: parseInt(document.getElementById('cuemode').value, 10),
+    trans: document.getElementById('cuetrans').value
+  });
+  saveCues(); renderCues();
+  log('在 ' + fmt(t) + ' 放了標記');
+};
+document.getElementById('democues').onclick = () => {
+  const d = duration || 60;
+  cues = [
+    { t: 0, color: '#ffd700', mode: 1 },
+    { t: d * 0.25, color: '#ff2d95', mode: 1 },
+    { t: d * 0.5, color: '#00e5ff', mode: 1 },
+    { t: d * 0.75, color: '#8a2be2', mode: 5 }
+  ];
+  saveCues(); renderCues();
+  log('放了 4 個範例標記');
+};
+document.getElementById('clearcues').onclick = () => {
+  cues = []; saveCues(); renderCues();
+};
+
+// ---------- 播放時照時間軸變色 ----------
+function colorAt(t) {
+  if (!cues.length) return null;
+  let prev = null, next = null;
+  for (const cue of cues) {
+    if (cue.t <= t) prev = cue;
+    else { next = cue; break; }
+  }
+  if (!prev) return null;
+  const [r1, g1, b1] = hexToRgb(prev.color);
+  if (prev.mode === 21) {
+    // 1.5 秒一循環：0.75 秒暗到亮，0.75 秒亮到暗
+    const ph = ((t - prev.t) % 1.5) / 1.5;
+    const f = ph < 0.5 ? ph * 2 : (1 - ph) * 2;
+    return [1, Math.round(r1 * f), Math.round(g1 * f),
+            Math.round(b1 * f)];
+  }
+  // 一半開始漸變到黑
+  if (next && next.trans === 'fadeblack' && prev.mode === 1) {
+    // 一半的時候開始變暗，到下一個標記時最暗（全黑）
+    const mid = prev.t + (next.t - prev.t) / 2;
+    if (t >= mid) {
+      const f = Math.max(0, (next.t - t) / Math.max(0.01, next.t - mid));
+      return [1, Math.round(r1 * f), Math.round(g1 * f),
+              Math.round(b1 * f)];
+    }
+    return [prev.mode, r1, g1, b1];
+  }
+  const gradient = next
+    ? (next.trans ? next.trans === 'gradient'
+                  : document.getElementById('gradient').checked)
+    : false;
+  if (!gradient || !next || prev.mode !== 1 || next.mode !== 1) {
+    return [prev.mode, r1, g1, b1];
+  }
+  const span = next.t - prev.t;
+  const f = span > 0 ? Math.min(1, (t - prev.t) / span) : 1;
+  const [r2, g2, b2] = hexToRgb(next.color);
+  return [1,
+    Math.round(r1 + (r2 - r1) * f),
+    Math.round(g1 + (g2 - g1) * f),
+    Math.round(b1 + (b2 - b1) * f)];
+}
+function loop() {
+  requestAnimationFrame(loop);
+  const t = player.currentTime || 0;
+  const d = player.duration || duration || 0;
+  document.getElementById('time').textContent = fmt(t) + ' / ' + fmt(d);
+  if (d) {
+    const ph = document.getElementById('playhead');
+    ph.style.left = (t / d * 100) + '%';
+    if (!player.paused) {
+      const wrap = document.getElementById('wavewrap');
+      const x = t / d * document.getElementById('waveinner').offsetWidth;
+      if (x < wrap.scrollLeft + 40 ||
+          x > wrap.scrollLeft + wrap.clientWidth - 40) {
+        wrap.scrollLeft = Math.max(0, x - wrap.clientWidth / 3);
+      }
+    }
+  }
+  if (!micActive && !player.paused && cues.length) {
+    const adv = parseFloat(document.getElementById('advance').value) || 0;
+    const c = colorAt(t + adv); // 手燈提前亮，補延遲
+    if (c) sendFrame(c[0], c[1], c[2], c[3], false);
+  }
+}
+loadCues(); renderCues(); drawWave(); loop();
+log('頁面載入。支援藍牙: ' + ('bluetooth' in navigator));
+
+// ---------- 一鍵燈光秀（虛擬手燈／真手燈同步，不用音樂檔） ----------
+const SHOWS = {
+  bang: { name: 'BANG BANG BANG 黃白爆閃', steps: [
+    [1, '#ffd700', 500], [1, '#ffffff', 500], [1, '#ffd700', 500],
+    [1, '#ffffff', 500], [2, '#ffd700', 1000], [1, '#ff2d00', 500],
+    [1, '#ffffff', 500], [1, '#ffd700', 1000]
+  ]},
+  fantastic: { name: 'FANTASTIC BABY 霓虹派對', steps: [
+    [1, '#ff2d95', 600], [1, '#00e5ff', 600], [1, '#8a2be2', 600],
+    [1, '#39ff6a', 600], [4, '#ff2d95', 1200], [1, '#ffd700', 600],
+    [1, '#00e5ff', 600], [1, '#ffffff', 800]
+  ]},
+  seasons: { name: '春夏秋冬 柔和呼吸', steps: [
+    [3, '#ffb7d5', 2000], [3, '#7fe7ff', 2000],
+    [3, '#ffb347', 2000], [3, '#dbeafe', 2000], [3, '#ffd700', 2000]
+  ]},
+  crown: { name: '皇冠彩虹', steps: [
+    [9, '#ffd700', 2000], [5, '#ffd700', 3000],
+    [1, '#ffd700', 1000], [1, '#ffffff', 800]
+  ]}
+};
+let showTimer = null, showName = '';
+function stopShow(silent) {
+  if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+  if (!silent) {
+    document.getElementById('showstate').textContent = '燈光秀已停止';
+    if (showName) log('停止燈光秀：' + showName);
+  }
+  showName = '';
+}
+function runShow(key) {
+  stopShow(true);
+  const show = SHOWS[key];
+  if (!show) return;
+  showName = show.name;
+  document.getElementById('showstate').textContent =
+    '燈光秀播放中：' + show.name + '（循環）';
+  log('開始燈光秀：' + show.name);
+  let i = 0;
+  const step = () => {
+    const [mode, hex, ms] = show.steps[i % show.steps.length];
+    const [r, g, b] = hexToRgb(hex);
+    sendFrame(mode, r, g, b, true);
+    i++;
+    showTimer = setTimeout(step, Math.max(500, ms));
+  };
+  step();
+}
+document.querySelectorAll('[data-show]').forEach(btn => {
+  btn.onclick = () => runShow(btn.dataset.show);
+});
+document.getElementById('show-stop').onclick = () => stopShow(false);
+
+// ---------- 麥克風聽音樂（電腦放 YouTube 用） ----------
+function micPalette() {
+  const ons = document.querySelectorAll('.mic-on');
+  const cols = document.querySelectorAll('.mic-color');
+  const picked = [];
+  ons.forEach((box, i) => { if (box.checked) picked.push(cols[i].value); });
+  return picked.length ? picked : ['#ffd700'];
+}
+function micLoop() {
+  if (!micActive || !micAnalyser) return;
+  requestAnimationFrame(micLoop);
+  const data = new Uint8Array(micAnalyser.frequencyBinCount);
+  micAnalyser.getByteFrequencyData(data);
+  // 低音區（鼓點）平均，自動適應音量
+  // 只看大鼓低頻帶（約 40-160Hz），其他樂器不干擾
+  let bass = 0;
+  const binHz = (micCtx ? micCtx.sampleRate : 48000) / 2048;
+  const lo = Math.max(1, Math.floor(40 / binHz));
+  const hi = Math.min(data.length, Math.ceil(160 / binHz));
+  for (let i = lo; i < hi; i++) bass += data[i];
+  bass = bass / Math.max(1, hi - lo) / 255;
+  micBassAvg = micBassAvg * 0.95 + bass * 0.05;
+  const pulse = micBassAvg > 0.01 ? bass / (micBassAvg * 1.6) : 0;
+  document.getElementById('mic-level').style.width =
+    Math.min(100, bass * 160) + '%';
+  const now = performance.now();
+  const sensVal = parseFloat(document.getElementById('micsens').value);
+  const thresh = 0.42 / sensVal; // 靈敏度越高越容易觸發，越低越不閃
+  const crossed = pulse > thresh && micPrevPulse <= thresh;
+  const fallback = bass > 0.12 / sensVal && now - micLastAdvance >= 1600;
+  let style = document.getElementById('micmode').value;
+  // 音量突然變很大聲：不管什麼模式都爆閃
+  if (bass > 0.42 && pulse > 0.8) style = 'bang';
+  const sens = parseFloat(document.getElementById('micsens').value);
+  const v = Math.min(1, pulse * sens);
+  if (style === 'auto') {
+    // 自動判斷段落：安靜=皇冠呼吸，主歌=自選漸變，副歌爆發=BANG 爆閃
+    let want = 'custom';
+    if (bass < 0.07) want = 'crown';
+    else if (bass > 0.30) want = 'bang';
+    if (want !== autoStyle && now - autoSwitchAt > 2000) {
+      autoStyle = want; autoSwitchAt = now;
+      log('自動模式切換：' + want);
+    }
+    style = autoStyle;
+  }
+  if (style === 'party' || style === 'wave') {
+    micHue = (micHue + (style === 'party' ? 1.4 : 0.6) + v * 2) % 360;
+    const [r, g, b] = hsvToRgb(micHue, 1, 0.35 + v * 0.65);
+    sendFrame(1, r, g, b, false);
+  } else if (style === 'crown') {
+    const [r, g, b] = hsvToRgb(45, 1, 0.05 + v * 0.95);
+    sendFrame(1, r, g, b, false);
+  } else if ((crossed || fallback) && now - micLastAdvance >= 200) {
+    micLastAdvance = now;
+    if (lastBeatAt) {
+      beatIntervals.push(now - lastBeatAt);
+      if (beatIntervals.length > 6) beatIntervals.shift();
+    }
+    lastBeatAt = now;
+    if (style === 'bang') {
+      micColorIdx++;
+      if (micColorIdx % 2 === 0) sendFrame(1, 255, 160, 0, true);
+      else sendFrame(1, 255, 255, 255, true);
+      micBangOffAt = now + 180;
+    } else { // custom 自選顏色：開始漸變到下一個顏色
+      const pal = micPalette();
+      micFadeFrom = micFadeTo;
+      micColorIdx = (micColorIdx + 1) % pal.length;
+      micFadeTo = hexToRgb(pal[micColorIdx]);
+      micFadeStart = now;
+      // 漸變滑桿 0.5 秒以內：立刻整顆直接切換，不等下一幀
+      if (parseFloat(document.getElementById('fadespeed').value) < 500) {
+        sendFrame(1, micFadeTo[0], micFadeTo[1], micFadeTo[2], true);
+      }
+    }
+  }
+  if (style === 'custom') {
+    const fadeMs = parseFloat(document.getElementById('fadespeed').value);
+    // 漸變時間不到 0.5 秒就不要漸變，直接切換
+    const f = fadeMs < 500 ? 1
+      : Math.min(1, (now - micFadeStart) / fadeMs);
+    let r = micFadeFrom[0] + (micFadeTo[0] - micFadeFrom[0]) * f;
+    let g = micFadeFrom[1] + (micFadeTo[1] - micFadeFrom[1]) * f;
+    let b = micFadeFrom[2] + (micFadeTo[2] - micFadeFrom[2]) * f;
+    // 聲音不到三分之一：2 秒內慢慢暗到黑色
+    let dim = 1;
+    if (v < 0.33) {
+      if (!quietSince) quietSince = now;
+      dim = Math.max(0, 1 - (now - quietSince) / 2000);
+    } else {
+      quietSince = 0;
+    }
+    // 預測下一個拍子：提前 1 秒先變暗，換色時再亮起來
+    if (fadeMs >= 500 && beatIntervals.length >= 2 && lastBeatAt) {
+      const avg = beatIntervals.reduce((a, x) => a + x, 0) /
+                  beatIntervals.length;
+      const nextBeat = lastBeatAt + avg;
+      const until = nextBeat - now;
+      if (until > 0 && until < 1000) {
+        dim *= 0.1 + 0.9 * (until / 1000);
+      }
+    }
+    if (dim <= 0.01) dim = 0; // 暗掉就是全黑，不留顏色
+    sendFrame(1, Math.round(r * dim), Math.round(g * dim),
+              Math.round(b * dim), false);
+  }
+  if (style === 'bang' && micBangOffAt && now > micBangOffAt) {
+    micBangOffAt = 0;
+    sendFrame(1, 25, 18, 0, true);
+  }
+  micPrevPulse = pulse;
+}
+document.getElementById('mic-start').onclick = async () => {
+  stopShow(true);
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = micCtx.createMediaStreamSource(micStream);
+    micAnalyser = micCtx.createAnalyser();
+    micAnalyser.fftSize = 2048;
+    micAnalyser.smoothingTimeConstant = 0.55;
+    src.connect(micAnalyser);
+    micActive = true;
+    document.getElementById('micstate').textContent =
+      '麥克風聽音樂中 👑 把手機放喇叭旁邊';
+    log('麥克風開啟，聽到聲音變大就換色');
+    micLoop();
+  } catch (e) {
+    log('麥克風失敗: ' + (e.name || '') + ' ' + (e.message || e));
+    document.getElementById('micstate').textContent =
+      '麥克風開不起來：' + (e.name || e) +
+      '（截圖這行給 Muse 看）';
+  }
+};
+document.getElementById('tab-start').onclick = async () => {
+  stopShow(true);
+  try {
+    micStream = await navigator.mediaDevices.getDisplayMedia({
+      video: true, audio: true
+    });
+    if (!micStream.getAudioTracks().length) {
+      log('沒有收到聲音，分享時記得勾「分享分頁音訊」');
+      document.getElementById('micstate').textContent =
+        '沒有收到分頁聲音，重新按一次並勾分享音訊';
+      micStream.getTracks().forEach(t => t.stop());
+      return;
+    }
+    micCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = micCtx.createMediaStreamSource(micStream);
+    micAnalyser = micCtx.createAnalyser();
+    micAnalyser.fftSize = 2048;
+    micAnalyser.smoothingTimeConstant = 0.55;
+    src.connect(micAnalyser);
+    micActive = true;
+    document.getElementById('micstate').textContent =
+      '電腦直接收音中 👑 不用麥克風';
+    log('分頁聲音接收中，照音樂模式換色');
+    micLoop();
+  } catch (e) {
+    log('電腦收音失敗: ' + (e.name || '') + ' ' + (e.message || e));
+    document.getElementById('micstate').textContent =
+      '電腦收音開不起來：' + (e.name || e);
+  }
+};
+document.getElementById('mic-stop').onclick = () => {
+  micActive = false;
+  if (micStream) micStream.getTracks().forEach(t => t.stop());
+  if (micCtx) micCtx.close();
+  micStream = null; micCtx = null; micAnalyser = null;
+  document.getElementById('mic-level').style.width = '0';
+  document.getElementById('micstate').textContent = '麥克風未開啟';
+  log('麥克風已停止');
+};
+
+// ---------- 電腦↔手機橋樑（MQTT） ----------
+function startBridge(role) {
+  const room = document.getElementById('room').value.trim();
+  if (!room) { log('先輸入房間代碼，手機和電腦要一樣'); return; }
+  if (typeof mqtt === 'undefined') {
+    log('橋樑元件載入失敗，檢查網路後重新整理頁面'); return;
+  }
+  bridgeRole = role;
+  bridgeTopic = 'bigbang-lightstick/' + room;
+  const state = document.getElementById('bridgestate');
+  state.textContent = '橋樑連線中……';
+  mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+  mqttClient.on('connect', () => {
+    state.textContent = role === 'phone'
+      ? '橋樑已連線：手機等待電腦指令（記得先連手燈）'
+      : '橋樑已連線：電腦指令會傳到手機';
+    log('橋樑連線成功，房間：' + room);
+    if (role === 'phone') mqttClient.subscribe(bridgeTopic);
+  });
+  mqttClient.on('message', (topic, payload) => {
+    if (bridgeRole !== 'phone') return;
+    try {
+      const [mode, r, g, b] = JSON.parse(payload.toString());
+      const zone = parseInt(document.getElementById('zone').value, 10) || 0;
+      if (zone > 0) {
+        setTimeout(() => sendFrame(mode, r, g, b, false), zone * 250);
+      } else {
+        sendFrame(mode, r, g, b, false);
+      }
+    } catch (e) {}
+  });
+  mqttClient.on('error', (e) => {
+    state.textContent = '橋樑連線失敗';
+    log('橋樑錯誤: ' + e);
+  });
+}
+document.getElementById('autocues').onclick = () => {
+  if (!audioBuf || !duration) { log('先選音樂檔，等波形畫好再自動抓鼓點'); return; }
+  // 只看低頻鼓聲：低通濾波後算每 10ms 能量，找鼓點起音
+  const ch = audioBuf.getChannelData(0);
+  const sr = audioBuf.sampleRate;
+  const hop = Math.floor(sr * 0.01);
+  const energies = [];
+  let lp = 0;
+  const alpha = 0.08; // 低通，留下大鼓低頻
+  for (let i = 0; i < ch.length; i += hop) {
+    let e = 0;
+    for (let j = i; j < Math.min(i + hop, ch.length); j++) {
+      lp += alpha * (ch[j] - lp);
+      e += lp * lp;
+    }
+    energies.push(Math.sqrt(e / hop));
+  }
+  const pal = micPalette();
+  cues = [{ t: 0, color: pal[0], mode: 1, trans: 'direct' }];
+  let lastT = -1, ci = 0;
+  for (let i = 3; i < energies.length - 1; i++) {
+    const t = i * 0.01;
+    const avg = (energies[i-3] + energies[i-2] + energies[i-1]) / 3;
+    const dsens = parseFloat(document.getElementById('drumsens').value);
+    const onset = energies[i] > avg * (1.55 / dsens) &&
+                  energies[i] > 0.035 / dsens &&
+                  energies[i] >= energies[i+1] * 0.92;
+    if (onset && t - lastT >= 0.45) {
+      ci++;
+      cues.push({ t: Math.round(t * 100) / 100,
+                  color: pal[ci % pal.length], mode: 1, trans: 'direct' });
+      lastT = t;
+    }
+  }
+  saveCues(); renderCues();
+  log('鼓點偵測完成，放了 ' + cues.length + ' 個標記，每下鼓換一次顏色');
+};
+
+// 分區波浪：手機收到指令後依分區延遲，顏色一區一區掃過去
+const _origBridgeHandler = null;
+
+// 設定自動記住
+function saveSettings() {
+  try {
+    localStorage.setItem('lightstick-settings', JSON.stringify({
+      mode: document.getElementById('micmode').value,
+      fade: document.getElementById('fadespeed').value,
+      sens: document.getElementById('micsens').value,
+      zone: document.getElementById('zone').value,
+      room: document.getElementById('room').value,
+      colors: Array.from(document.querySelectorAll('.mic-color'))
+        .map(c => c.value),
+      ons: Array.from(document.querySelectorAll('.mic-on'))
+        .map(c => c.checked),
+      colorcount: document.getElementById('colorcount').value
+    }));
+  } catch (e) {}
+}
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem('lightstick-settings'));
+    if (!s) return;
+    if (s.mode) document.getElementById('micmode').value = s.mode;
+    if (s.fade) document.getElementById('fadespeed').value = s.fade;
+    if (s.sens) document.getElementById('micsens').value = s.sens;
+    if (s.zone) document.getElementById('zone').value = s.zone;
+    if (s.room) document.getElementById('room').value = s.room;
+    const n = s.colorcount ? parseInt(s.colorcount, 10)
+              : (s.colors ? s.colors.length : 4);
+    document.getElementById('colorcount').value = n;
+    renderColors(n, s.colors, s.ons);
+  } catch (e) {}
+}
+['micmode', 'fadespeed', 'micsens', 'zone', 'room'].forEach(id => {
+  document.getElementById(id).addEventListener('change', saveSettings);
+});
+document.querySelectorAll('.mic-color, .mic-on').forEach(el => {
+  el.addEventListener('change', saveSettings);
+});
+document.getElementById('fadespeed').addEventListener('input', (e) => {
+  document.getElementById('fadeval').textContent =
+    (e.target.value / 1000).toFixed(2).replace(/0$/, '') + ' 秒';
+});
+document.getElementById('micsens').addEventListener('input', (e) => {
+  document.getElementById('sensval').textContent =
+    parseFloat(e.target.value).toFixed(1);
+});
+renderColors(4); loadSettings();
+
+// 波形放大縮小：滑桿或滾輪，放大後左右滑動看細節
+function setZoom(z) {
+  z = Math.max(1, Math.min(12, z));
+  document.getElementById('wavezoom').value = z;
+  document.getElementById('zoomval').textContent = z + 'x';
+  document.getElementById('waveinner').style.width = (z * 100) + '%';
+  const canvas = document.getElementById('wave');
+  canvas.width = Math.round(1000 * z); // 放大時重畫高解析度，不模糊
+  drawWave();
+}
+document.getElementById('wavezoom').addEventListener('input', (e) => {
+  setZoom(parseFloat(e.target.value));
+});
+document.getElementById('wavewrap').addEventListener('wheel', (e) => {
+  if (e.ctrlKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    e.preventDefault();
+    const cur = parseFloat(document.getElementById('wavezoom').value);
+    setZoom(cur + (e.deltaY < 0 ? 0.5 : -0.5));
+  }
+}, { passive: false });
+
+
+// 介面歸類收合：點標題收起來，再點打開
+document.querySelectorAll('.section > h3').forEach(h => {
+  h.style.cursor = 'pointer';
+  h.textContent = '▾ ' + h.textContent;
+  h.onclick = () => {
+    let el = h.nextElementSibling;
+    const hide = el && el.style.display !== 'none';
+    while (el) { el.style.display = hide ? 'none' : ''; el = el.nextElementSibling; }
+    h.textContent = (hide ? '▸ ' : '▾ ') + h.textContent.slice(2);
+  };
+});
+
+// 自選顏色數量 1-10
+const DEFAULT_COLORS = ['#ffd700','#ff2d95','#00e5ff','#8a2be2','#39ff6a',
+  '#ff2d00','#ffffff','#ff8ac2','#4d7cff','#ffe74d'];
+function renderColors(n, saved, savedOns) {
+  const box = document.getElementById('colorbox');
+  box.innerHTML = '';
+  for (let i = 0; i < n; i++) {
+    const lab = document.createElement('label');
+    lab.innerHTML = '<input type="checkbox" class="mic-on"' +
+      ((!savedOns || savedOns[i]) ? ' checked' : '') +
+      '> <input type="color" class="mic-color" value="' +
+      ((saved && saved[i]) || ['#ffd700','#ff2d95','#00e5ff','#8a2be2','#39ff6a','#ff2d00','#ffffff','#ff8ac2','#4d7cff','#ffe74d'][i]) + '">';
+    box.appendChild(lab);
+  }
+  box.querySelectorAll('.mic-color, .mic-on').forEach(el => {
+    el.addEventListener('change', saveSettings);
+  });
+}
+document.getElementById('colorcount').addEventListener('change', (e) => {
+  const cur = Array.from(document.querySelectorAll('.mic-color'))
+    .map(c => c.value);
+  const ons = Array.from(document.querySelectorAll('.mic-on'))
+    .map(c => c.checked);
+  renderColors(parseInt(e.target.value, 10), cur, ons);
+  saveSettings();
+});
+
+// 匯出/匯入標記
+document.getElementById('exportcues').onclick = () => {
+  const blob = new Blob([JSON.stringify(cues, null, 2)],
+    { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'lightstick-cues.json';
+  a.click();
+  log('標記已匯出，共 ' + cues.length + ' 個');
+};
+document.getElementById('importcues').onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data)) throw new Error('格式不對');
+    cues = data.filter(c => typeof c.t === 'number' && c.color);
+    saveCues(); renderCues();
+    log('標記已匯入，共 ' + cues.length + ' 個');
+  } catch (err) { log('匯入失敗: ' + err.message); }
+};
+
+
+// 飯拍提取：取樣畫面下半部手燈海平均色，變色明顯時放標記
+document.getElementById('videofile').onchange = (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  document.getElementById('fancam').src = URL.createObjectURL(file);
+  log('載入飯拍：' + file.name);
+};
+document.getElementById('extractvideo').onclick = async () => {
+  const video = document.getElementById('fancam');
+  if (!video.src || !video.duration) { log('先選飯拍影片'); return; }
+  const state = document.getElementById('videostate');
+  const canvas = document.createElement('canvas');
+  canvas.width = 160; canvas.height = 90;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const step = 0.25;
+  const samples = [];
+  video.pause();
+  for (let t = 0; t < video.duration; t += step) {
+    video.currentTime = t;
+    await new Promise(r => { video.onseeked = r; setTimeout(r, 600); });
+    ctx.drawImage(video, 0, 0, 160, 90);
+    // 只取下半部（觀眾手燈海），避開舞台燈光
+    const img = ctx.getImageData(0, 45, 160, 45).data;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < img.length; i += 16) {
+      const bright = img[i] + img[i+1] + img[i+2];
+      if (bright > 180) { // 只算亮的手燈點
+        r += img[i]; g += img[i+1]; b += img[i+2]; n++;
+      }
+    }
+    if (n > 20) samples.push({ t, r: r/n, g: g/n, b: b/n });
+    state.textContent = '提取中 ' + Math.round(t / video.duration * 100) + '%';
+  }
+  backupCues();
+  cues = [];
+  let last = null;
+  for (const sm of samples) {
+    // 顏色正規化到最亮，保留色相
+    const mx = Math.max(sm.r, sm.g, sm.b, 1);
+    const R = Math.round(sm.r / mx * 255);
+    const G = Math.round(sm.g / mx * 255);
+    const B = Math.round(sm.b / mx * 255);
+    if (!last || Math.abs(R-last[0]) + Math.abs(G-last[1]) +
+        Math.abs(B-last[2]) > 90) {
+      const hex = '#' + [R,G,B].map(x =>
+        x.toString(16).padStart(2,'0')).join('');
+      cues.push({ t: Math.round(sm.t * 100) / 100, color: hex,
+                  mode: 1, trans: 'direct' });
+      last = [R, G, B];
+    }
+  }
+  saveCues(); renderCues();
+  state.textContent = '提取完成，共 ' + cues.length +
+    ' 個標記。選同一首歌的音樂檔播放，手燈就會照飯拍變色';
+  log('飯拍提取完成，' + cues.length + ' 個標記');
+};
+
+// 提取前先備份舊標記，提取結果不滿意可以還原
+function backupCues() {
+  try {
+    localStorage.setItem('lightstick-cues-backup', JSON.stringify(cues));
+    document.getElementById('restorecues').style.display = '';
+  } catch (e) {}
+}
+if (localStorage.getItem('lightstick-cues-backup')) {
+  document.getElementById('restorecues').style.display = '';
+}
+document.getElementById('restorecues').onclick = () => {
+  try {
+    const raw = localStorage.getItem('lightstick-cues-backup');
+    if (!raw) return;
+    cues = JSON.parse(raw);
+    saveCues(); renderCues();
+    log('已還原提取前的標記，共 ' + cues.length + ' 個');
+  } catch (e) { log('還原失敗: ' + e.message); }
+};
+
+// 找畫面裡最亮、數量最多的手燈顏色（依色相分組，避免舞台燈混色）
+function dominantLightColor(data, w, h, topRatio) {
+  const bins = Array.from({ length: 13 },
+    () => ({ r: 0, g: 0, b: 0, weight: 0, count: 0 }));
+  const y0 = Math.floor(h * topRatio);
+  for (let y = y0; y < h; y += 2) {
+    for (let x = 0; x < w; x += 2) {
+      const i = (y * w + x) * 4;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      if (mx < 45) continue; // 太暗，不算亮著的手燈
+      const sat = mx ? (mx - mn) / mx : 0;
+      let bin, weight;
+      if (sat < 0.18) {
+        if (mx < 150) continue; // 灰暗的背景不算白燈
+        bin = 12; weight = mx / 255;
+      } else {
+        let hue;
+        if (mx === r) hue = ((g - b) / (mx - mn)) % 6;
+        else if (mx === g) hue = (b - r) / (mx - mn) + 2;
+        else hue = (r - g) / (mx - mn) + 4;
+        hue = (hue * 60 + 360) % 360;
+        bin = Math.floor(hue / 30) % 12;
+        weight = (mx / 255) * (0.35 + sat);
+      }
+      const B = bins[bin];
+      B.r += r * weight; B.g += g * weight; B.b += b * weight;
+      B.weight += weight; B.count++;
+    }
+  }
+  let best = null, total = 0;
+  for (const B of bins) {
+    total += B.weight;
+    if (!best || B.weight > best.weight) best = B;
+  }
+  if (!best || best.count < 25 || total <= 0) {
+    return { rgb: [0, 0, 0], share: 0, count: best ? best.count : 0 };
+  }
+  let rgb = [best.r / best.weight, best.g / best.weight,
+             best.b / best.weight];
+  const mx = Math.max(rgb[0], rgb[1], rgb[2], 1);
+  rgb = rgb.map(v => Math.round(v / mx * 255));
+  return { rgb, share: best.weight / total, count: best.count };
+}
+
+// 電腦分享 YouTube 分頁：即時提取手燈海顏色，不用下載影片
+let fanStream = null, fanTimer = null, fanCtx = null, fanAnalyser = null;
+let fanT0 = 0, fanCues = [], fanLastCue = null, fanLoudCount = 0;
+function finishTabExtract() {
+  if (fanTimer) clearInterval(fanTimer);
+  fanTimer = null;
+  if (fanStream) fanStream.getTracks().forEach(t => t.stop());
+  fanStream = null;
+  if (fanCtx) fanCtx.close().catch(() => {});
+  fanCtx = null; fanAnalyser = null;
+  document.getElementById('tabextract').disabled = false;
+  document.getElementById('tabextract-stop').disabled = true;
+  const state = document.getElementById('tabextractstate');
+  if (fanCues.length >= 2) {
+    backupCues();
+    cues = fanCues;
+    saveCues(); renderCues();
+    state.textContent = '提取完成，共 ' + cues.length +
+      ' 個標記。舊標記有備份，不滿意按「還原提取前的標記」';
+    log('分頁提取完成，' + cues.length + ' 個標記（舊標記已備份）');
+  } else {
+    state.textContent = '提取到的標記太少，舊標記沒有被換掉。再試一次';
+    log('分頁提取標記太少，保留舊標記');
+  }
+  fanCues = []; fanLastCue = null; fanT0 = 0;
+}
+document.getElementById('tabextract').onclick = async () => {
+  const state = document.getElementById('tabextractstate');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    state.textContent = '這個瀏覽器不能分享分頁，請用電腦 Chrome';
+    return;
+  }
+  try {
+    stopShow(true);
+    micActive = false;
+    fanStream = await navigator.mediaDevices.getDisplayMedia({
+      video: true, audio: true
+    });
+    const video = document.getElementById('fancam');
+    video.srcObject = fanStream;
+    video.muted = true;
+    await video.play().catch(() => {});
+    const hasAudio = fanStream.getAudioTracks().length > 0;
+    if (hasAudio) {
+      fanCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = fanCtx.createMediaStreamSource(fanStream);
+      fanAnalyser = fanCtx.createAnalyser();
+      fanAnalyser.fftSize = 2048;
+      src.connect(fanAnalyser);
+    }
+    fanCues = []; fanLastCue = null; fanT0 = 0; fanLoudCount = 0;
+    const startedAt = performance.now();
+    document.getElementById('tabextract').disabled = true;
+    document.getElementById('tabextract-stop').disabled = false;
+    state.textContent = hasAudio
+      ? '分享好了。回 YouTube 按播放，聲音出來就自動開始記錄'
+      : '沒收到分頁音訊，顏色照樣提取，但標記時間從現在開始算';
+    log('分頁分享開始，等待 YouTube 播放');
+    fanStream.getVideoTracks().forEach(t => {
+      t.addEventListener('ended', () => { if (fanTimer) finishTabExtract(); });
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = 192; canvas.height = 108;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const wave = new Float32Array(2048);
+    fanTimer = setInterval(() => {
+      if (!video.videoWidth) return;
+      // 用聲音出現當歌曲起點，標記時間才對得上音樂檔
+      if (!fanT0) {
+        if (fanAnalyser) {
+          fanAnalyser.getFloatTimeDomainData(wave);
+          let sum = 0;
+          for (let i = 0; i < wave.length; i++) sum += wave[i] * wave[i];
+          if (Math.sqrt(sum / wave.length) > 0.03) fanLoudCount++;
+          else fanLoudCount = 0;
+          if (fanLoudCount >= 2) fanT0 = performance.now() - 200;
+        } else if (performance.now() - startedAt > 3000) {
+          fanT0 = startedAt;
+        }
+        if (fanT0) log('聽到聲音，開始記錄標記');
+      }
+      ctx.drawImage(video, 0, 0, 192, 108);
+      const top = parseFloat(
+        document.getElementById('fanregion').value) || 0;
+      const img = ctx.getImageData(0, 0, 192, 108);
+      const found = dominantLightColor(img.data, 192, 108, top);
+      const [R, G, B] = found.rgb;
+      sendFrame(1, R, G, B, false);
+      if (!fanT0) return;
+      const t = (performance.now() - fanT0) / 1000;
+      const diff = fanLastCue
+        ? Math.abs(R - fanLastCue[0]) + Math.abs(G - fanLastCue[1]) +
+          Math.abs(B - fanLastCue[2])
+        : 999;
+      const lastT = fanCues.length ? fanCues[fanCues.length - 1].t : -1;
+      if (diff > 70 && t - lastT >= 0.3) {
+        const hex = '#' + [R, G, B].map(x =>
+          x.toString(16).padStart(2, '0')).join('');
+        fanCues.push({ t: Math.round(t * 100) / 100, color: hex,
+                       mode: 1, trans: 'direct' });
+        fanLastCue = [R, G, B];
+      }
+      state.textContent = '提取中 ' + fmt(t) + '，已錄 ' +
+        fanCues.length + ' 個標記（歌結束按停止）';
+    }, 200);
+  } catch (e) {
+    state.textContent = '分享分頁失敗：' + (e.name || e) +
+      '（要用電腦 Chrome，選 YouTube 分頁）';
+    log('分頁提取失敗: ' + (e.name || '') + ' ' + (e.message || e));
+  }
+};
+document.getElementById('tabextract-stop').onclick = finishTabExtract;
+
+document.getElementById('drumsens').addEventListener('input', (e) => {
+  document.getElementById('drumval').textContent =
+    parseFloat(e.target.value).toFixed(1);
+});
+document.getElementById('segfill').onclick = () => {
+  const seg = readSegment();
+  if (!seg) { log('先用剪刀在波形上切出一段，再點那段選它'); return; }
+  if (seg.end <= seg.start || seg.pat <= 0) {
+    log('段落時間或一組長度不對'); return;
+  }
+  const pattern = cues.filter(c =>
+    c.t >= seg.start && c.t < seg.start + seg.pat);
+  if (!pattern.length) {
+    log('段落開頭第一組裡面還沒有標記，先放一組再按'); return;
+  }
+  // 清掉段落裡第一組之後的舊標記，再照間隔重複
+  cues = cues.filter(c =>
+    c.t < seg.start + seg.pat || c.t >= seg.end);
+  let added = 0;
+  for (let off = seg.pat; seg.start + off < seg.end; off += seg.pat) {
+    pattern.forEach(c => {
+      const t = Math.round((c.t + off) * 10) / 10;
+      if (t < seg.end) {
+        cues.push({ t: t, color: c.color, mode: c.mode, trans: c.trans });
+        added++;
+      }
+    });
+  }
+  if (!segments.some(x => x.start === seg.start && x.end === seg.end)) {
+    segments.push(seg);
+  }
+  saveCues(); renderCues(); saveSegments();
+  log(seg.name + ' 已照間隔填滿，新增 ' + added + ' 個標記');
+};
+document.getElementById('advance').addEventListener('input', (e) => {
+  document.getElementById('advanceval').textContent =
+    parseFloat(e.target.value).toFixed(1);
+});
+document.getElementById('undo').onclick = () => {
+  const prev = undoStack.pop();
+  if (!prev) { log('沒有可以復原的了'); return; }
+  const data = JSON.parse(prev);
+  cues = data.cues; segments = data.segments;
+  lastState = prev;
+  try {
+    localStorage.setItem('lightstick-cues', JSON.stringify(cues));
+    localStorage.setItem('lightstick-segments', JSON.stringify(segments));
+  } catch (e) {}
+  renderCues(); drawWave(); renderSegments();
+  log('已復原上一步');
+};
+document.getElementById('togglecues').onclick = (e) => {
+  const list = document.getElementById('cuelist');
+  const hidden = list.style.display === 'none';
+  list.style.display = hidden ? '' : 'none';
+  e.target.textContent = hidden ? '收起標記列表' : '展開標記列表';
+};
+function checkedCueIdx() {
+  return Array.from(document.querySelectorAll('.cue-check:checked'))
+    .map(x => parseInt(x.dataset.idx, 10));
+}
+document.getElementById('selectall').onclick = () => {
+  document.querySelectorAll('.cue-check').forEach(ch => ch.checked = true);
+  log('已全選 ' + cues.length + ' 個標記');
+};
+document.getElementById('selectnone').onclick = () => {
+  document.querySelectorAll('.cue-check').forEach(ch => ch.checked = false);
+};
+document.getElementById('bulkapply').onclick = () => {
+  const idxs = checkedCueIdx();
+  if (!idxs.length) { log('先勾選要一起改的標記'); return; }
+  const changeColor = document.getElementById('bulkcolor-on').checked;
+  const color = document.getElementById('bulkcolor').value;
+  const mode = document.getElementById('bulkmode').value;
+  const trans = document.getElementById('bulktrans').value;
+  idxs.forEach(i => {
+    if (!cues[i]) return;
+    if (changeColor) cues[i].color = color;
+    if (mode) cues[i].mode = parseInt(mode, 10);
+    if (trans) cues[i].trans = trans;
+  });
+  saveCues(); renderCues();
+  log('已把 ' + idxs.length + ' 個標記一起改好（' +
+      (changeColor ? '顏色' : '不改顏色') +
+      (mode ? '、效果' : '') + (trans ? '、換色方式' : '') + '）');
+};
+document.getElementById('bulkdelete').onclick = () => {
+  const idxs = checkedCueIdx().sort((a, b) => b - a);
+  if (!idxs.length) { log('先勾選要刪除的標記'); return; }
+  idxs.forEach(i => cues.splice(i, 1));
+  saveCues(); renderCues();
+  log('已刪除 ' + idxs.length + ' 個標記');
+};
+renderSegments();
+document.getElementById('bridge-phone').onclick = () => startBridge('phone');
+document.getElementById('bridge-pc').onclick = () => startBridge('pc');
+</script>
+</body>
+</html>
